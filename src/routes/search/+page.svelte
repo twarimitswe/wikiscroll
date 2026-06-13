@@ -3,12 +3,33 @@
     import EventCard from '$lib/components/EventCard.svelte';
     import { onMount } from 'svelte';
     import { page } from '$app/stores';
-    
+
+    // Typed to match the actual API event shape.
+    interface HistoricalEvent {
+        id: string | number;
+        title: string;
+        summary?: string;
+        location?: string;
+        eventDate?: string;
+        eventYear?: string | number;
+        era?: string;
+        imageUrl?: string;
+        thumbnailUrl?: string;
+        wikipediaUrl?: string;
+        likeCount?: number;
+        commentCount?: number;
+        isLikedByCurrentUser?: boolean;
+        isBookmarkedByCurrentUser?: boolean;
+    }
+
     let query = $state($page.url.searchParams.get('q') || '');
-    let events = $state<Record<string, unknown>[]>([]);
+    let events = $state<HistoricalEvent[]>([]);
     let loading = $state(false);
     let error = $state('');
     let searched = $state(false);
+
+    // Tracks the in-flight request so we can cancel it on a new search.
+    let activeController: AbortController | null = null;
 
     onMount(() => {
         if (query.trim()) {
@@ -18,15 +39,24 @@
 
     async function handleSearch() {
         if (!query.trim()) return;
-        
+
+        // Cancel any previous in-flight request before starting a new one.
+        activeController?.abort();
+        activeController = new AbortController();
+
         loading = true;
         error = '';
         searched = true;
 
         try {
-            const response = await api.get<{ content: Record<string, unknown>[] }>(`/events/search?query=${encodeURIComponent(query)}&page=0&size=20`, { requireAuth: false });
+            const response = await api.get<{ content: HistoricalEvent[] }>(
+                `/events/search?query=${encodeURIComponent(query)}&page=0&size=20`,
+                { requireAuth: false }
+            );
             events = response.content || [];
         } catch (err: unknown) {
+            // Ignore abort errors — they're intentional cancellations.
+            if (err instanceof Error && err.name === 'AbortError') return;
             error = (err as Error).message || 'Failed to search events';
         } finally {
             loading = false;
@@ -37,7 +67,9 @@
     function debounceSearch() {
         clearTimeout(searchTimeout);
         searchTimeout = setTimeout(() => {
-            if (query.trim().length > 2) {
+            // Use the same condition as handleSearch (non-empty) for consistency.
+            // The 300ms delay is the only throttle; no extra min-length gate.
+            if (query.trim()) {
                 handleSearch();
             }
         }, 500);

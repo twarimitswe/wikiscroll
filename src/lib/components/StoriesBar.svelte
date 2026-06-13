@@ -18,10 +18,14 @@
     const SEEN_KEY = 'wik_seen_stories';
     const TODAY_KEY = 'wik_stories_date';
 
-    let allStories  = $state<Story[]>([]);
-    let seenIds     = new SvelteSet<string>();
-    let loading     = $state(true);
-    let refreshing  = $state(false);
+    let allStories   = $state<Story[]>([]);
+    let seenIds      = new SvelteSet<string>();
+    let loading      = $state(true);
+    let refreshing   = $state(false);
+    // Prevents the $effect from looping forever if the API keeps returning
+    // the same set of stories after each refresh.
+    const MAX_AUTO_REFRESHES = 3;
+    let autoRefreshCount = $state(0);
 
     /** Stories not yet seen today */
     let unread = $derived(allStories.filter(s => !seenIds.has(s.id)));
@@ -78,7 +82,8 @@
 
     // ── Fetch ────────────────────────────────────────────────────────
 
-    async function fetch(invalidate = false) {
+    // Named loadStories to avoid shadowing the global window.fetch API.
+    async function loadStories(invalidate = false) {
         if (invalidate) refreshing = true;
         else            loading    = true;
 
@@ -87,7 +92,7 @@
             const data = await api.get<Story[]>(url, { requireAuth: false });
             allStories = data;
 
-            // On refresh, clear seen list so new stories show
+            // On refresh, clear seen list so new stories show.
             if (invalidate) {
                 seenIds.clear();
                 saveSeen(seenIds);
@@ -95,20 +100,23 @@
         } catch (err) {
             console.error('Failed to load today stories', err);
         } finally {
-            loading   = false;
+            loading    = false;
             refreshing = false;
         }
     }
 
     onMount(() => {
         seenIds = loadSeen();
-        fetch();
+        loadStories();
     });
 
     $effect(() => {
-        if (allRead && !refreshing) {
+        // Guard: stop auto-refreshing after MAX_AUTO_REFRESHES to prevent
+        // an infinite loop when the API keeps returning the same stories.
+        if (allRead && !refreshing && autoRefreshCount < MAX_AUTO_REFRESHES) {
             const t = setTimeout(() => {
-                fetch(true);
+                autoRefreshCount++;
+                loadStories(true);
             }, 1500);
             return () => clearTimeout(t);
         }
@@ -119,7 +127,7 @@
     {#if loading}
         <!-- Skeleton shimmer -->
         {#each Array(5) as _, i (i)}
-            <div class="flex flex-col items-center gap-1.5 shrink-0 select-none" data-unused={_}>
+            <div class="flex flex-col items-center gap-1.5 shrink-0 select-none">
                 <div class="w-[78px] h-[78px] rounded-full border-2 border-black bg-neutral-900 animate-pulse"></div>
                 <div class="w-10 h-2 rounded bg-neutral-800 animate-pulse"></div>
             </div>
